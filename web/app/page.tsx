@@ -14,7 +14,8 @@ import type { TokenWrapperPairWithMetadata } from "@zama-fhe/sdk";
 import { bscTestnet, BSC_TESTNET_RPC_URL, BSC_TESTNET_CHAIN_ID_HEX, BSC_TESTNET_EXPLORER } from "@/lib/config";
 import { getEthereumProvider } from "@/lib/ethereum";
 
-const PAYROLL_ADDRESS = process.env.NEXT_PUBLIC_PAYROLL_ADDRESS as Address | undefined;
+const FACTORY_ADDRESS = process.env.NEXT_PUBLIC_FACTORY_ADDRESS as Address | undefined;
+const LEGACY_PAYROLL_ADDRESS = process.env.NEXT_PUBLIC_activePayrollAddress as Address | undefined;
 const MAX_U64 = (1n << 64n) - 1n;
 const publicClient = createPublicClient({ chain: bscTestnet, transport: http(BSC_TESTNET_RPC_URL) });
 
@@ -24,6 +25,12 @@ function formatClearValue(value: unknown, decimals: number): string | null {
 }
 
 const mintAbi = [{type:"function",name:"mint",stateMutability:"nonpayable",inputs:[{name:"to",type:"address"},{name:"amount",type:"uint256"}],outputs:[]}] as const;
+
+const factoryAbi = [
+  { type:"function", name:"createPayroll", stateMutability:"nonpayable", inputs:[{name:"companyName",type:"string"}], outputs:[{type:"address"}] },
+  { type:"function", name:"getPayrollsByOwner", stateMutability:"view", inputs:[{name:"owner",type:"address"}], outputs:[{type:"address[]"}] },
+  { type:"function", name:"payrollCount", stateMutability:"view", inputs:[], outputs:[{type:"uint256"}] },
+] as const;
 
 const payrollAbi = [
   { type:"function", name:"owner", stateMutability:"view", inputs:[], outputs:[{type:"address"}] },
@@ -48,6 +55,9 @@ export default function Home() {
   const [chainId,setChainId]=useState<string>();
   const [connecting,setConnecting]=useState(false);
   const [selectedToken,setSelectedToken]=useState<Address|undefined>();
+  const [selectedPayroll,setSelectedPayroll]=useState<Address|undefined>();
+  const [manualPayroll,setManualPayroll]=useState("");
+  const [companyName,setCompanyName]=useState("");
   const [status,setStatus]=useState("");
   const [busy,setBusy]=useState(false);
   const [shieldAmount,setShieldAmount]=useState("100");
@@ -68,9 +78,16 @@ export default function Home() {
   const token=tokenPairs.find(p=>p.confidentialTokenAddress===selectedToken)??tokenPairs[0];
   const tokenAddress=token?.confidentialTokenAddress;
 
-  const permitAddresses=[...(tokenAddress?[tokenAddress]:[]),...(PAYROLL_ADDRESS?[PAYROLL_ADDRESS]:[])];
+  const ownedPayrollsQuery=useQuery({
+    queryKey:["factory-payrolls",FACTORY_ADDRESS,address],
+    queryFn:()=>publicClient.readContract({address:FACTORY_ADDRESS!,abi:factoryAbi,functionName:"getPayrollsByOwner",args:[address!]}),
+    enabled:!!FACTORY_ADDRESS&&!!address,
+  });
+  const ownedPayrolls=(ownedPayrollsQuery.data??[]) as Address[];
+  const activePayrollAddress=selectedPayroll??(manualPayroll&&isAddress(manualPayroll)?getAddress(manualPayroll):ownedPayrolls[0]??LEGACY_PAYROLL_ADDRESS);
+  const permitAddresses=[...(tokenAddress?[tokenAddress]:[]),...(activePayrollAddress?[activePayrollAddress]:[])];
   const {data:hasTokenPermit}=useHasPermit({contractAddresses:tokenAddress?[tokenAddress]:[]});
-  const {data:hasPayrollPermit}=useHasPermit({contractAddresses:PAYROLL_ADDRESS?[PAYROLL_ADDRESS]:[]});
+  const {data:hasPayrollPermit}=useHasPermit({contractAddresses:activePayrollAddress?[activePayrollAddress]:[]});
   const grantPermit=useGrantPermit();
   const {data:privateBalance,isLoading:balanceLoading,error:balanceError}=useConfidentialBalance(
     {address:tokenAddress??("0x0000000000000000000000000000000000000000" as Address),account:address},
@@ -82,40 +99,40 @@ export default function Home() {
   const encrypt=useEncrypt();
 
   const ownerQuery=useQuery({
-    queryKey:["payroll-owner",PAYROLL_ADDRESS],
-    queryFn:()=>publicClient.readContract({address:PAYROLL_ADDRESS!,abi:payrollAbi,functionName:"owner"}),
-    enabled:!!PAYROLL_ADDRESS,
+    queryKey:["payroll-owner",activePayrollAddress],
+    queryFn:()=>publicClient.readContract({address:activePayrollAddress!,abi:payrollAbi,functionName:"owner"}),
+    enabled:!!activePayrollAddress,
   });
   const countQuery=useQuery({
-    queryKey:["payroll-batch-count",PAYROLL_ADDRESS],
-    queryFn:()=>publicClient.readContract({address:PAYROLL_ADDRESS!,abi:payrollAbi,functionName:"batchCount"}),
-    enabled:!!PAYROLL_ADDRESS,
+    queryKey:["payroll-batch-count",activePayrollAddress],
+    queryFn:()=>publicClient.readContract({address:activePayrollAddress!,abi:payrollAbi,functionName:"batchCount"}),
+    enabled:!!activePayrollAddress,
   });
   const batchIdQuery=useQuery({
-    queryKey:["payroll-batch-id",PAYROLL_ADDRESS,batchNumber],
-    queryFn:()=>publicClient.readContract({address:PAYROLL_ADDRESS!,abi:payrollAbi,functionName:"batchIds",args:[BigInt(batchNumber)]}),
-    enabled:!!PAYROLL_ADDRESS&&/^\d+$/.test(batchNumber)&&BigInt(batchNumber)>0n,
+    queryKey:["payroll-batch-id",activePayrollAddress,batchNumber],
+    queryFn:()=>publicClient.readContract({address:activePayrollAddress!,abi:payrollAbi,functionName:"batchIds",args:[BigInt(batchNumber)]}),
+    enabled:!!activePayrollAddress&&/^\d+$/.test(batchNumber)&&BigInt(batchNumber)>0n,
   });
   const isOwner=!!address&&!!ownerQuery.data&&address.toLowerCase()===String(ownerQuery.data).toLowerCase();
   const hasSalaryQuery=useQuery({
-    queryKey:["my-payroll-salary",PAYROLL_ADDRESS,address,batchNumber],
-    queryFn:()=>publicClient.readContract({address:PAYROLL_ADDRESS!,abi:payrollAbi,functionName:"hasMySalary",args:[BigInt(batchNumber)],account:address!}),
-    enabled:!!PAYROLL_ADDRESS&&!!address&&!isOwner&&/^\d+$/.test(batchNumber)&&BigInt(batchNumber)>0n,
+    queryKey:["my-payroll-salary",activePayrollAddress,address,batchNumber],
+    queryFn:()=>publicClient.readContract({address:activePayrollAddress!,abi:payrollAbi,functionName:"hasMySalary",args:[BigInt(batchNumber)],account:address!}),
+    enabled:!!activePayrollAddress&&!!address&&!isOwner&&/^\d+$/.test(batchNumber)&&BigInt(batchNumber)>0n,
   });
   const salaryHandleQuery=useQuery({
-    queryKey:["my-payroll-salary-handle",PAYROLL_ADDRESS,address,batchNumber],
-    queryFn:()=>publicClient.readContract({address:PAYROLL_ADDRESS!,abi:payrollAbi,functionName:"myEncryptedSalary",args:[BigInt(batchNumber)],account:address!}),
-    enabled:!!PAYROLL_ADDRESS&&!!address&&!isOwner&&hasSalaryQuery.data===true&&/^\d+$/.test(batchNumber)&&BigInt(batchNumber)>0n,
+    queryKey:["my-payroll-salary-handle",activePayrollAddress,address,batchNumber],
+    queryFn:()=>publicClient.readContract({address:activePayrollAddress!,abi:payrollAbi,functionName:"myEncryptedSalary",args:[BigInt(batchNumber)],account:address!}),
+    enabled:!!activePayrollAddress&&!!address&&!isOwner&&hasSalaryQuery.data===true&&/^\d+$/.test(batchNumber)&&BigInt(batchNumber)>0n,
   });
   const totalHandleQuery=useQuery({
-    queryKey:["payroll-total-handle",PAYROLL_ADDRESS,address,batchNumber],
-    queryFn:()=>publicClient.readContract({address:PAYROLL_ADDRESS!,abi:payrollAbi,functionName:"ownerEncryptedPayrollTotal",args:[BigInt(batchNumber)],account:address!}),
-    enabled:!!PAYROLL_ADDRESS&&isOwner&&totalAccessBatch===batchNumber&&/^\d+$/.test(batchNumber)&&BigInt(batchNumber)>0n,
+    queryKey:["payroll-total-handle",activePayrollAddress,address,batchNumber],
+    queryFn:()=>publicClient.readContract({address:activePayrollAddress!,abi:payrollAbi,functionName:"ownerEncryptedPayrollTotal",args:[BigInt(batchNumber)],account:address!}),
+    enabled:!!activePayrollAddress&&isOwner&&totalAccessBatch===batchNumber&&/^\d+$/.test(batchNumber)&&BigInt(batchNumber)>0n,
   });
   const salaryHandle=salaryHandleQuery.data as Hex|undefined;
   const totalHandle=totalHandleQuery.data as Hex|undefined;
-  const salaryDecrypt=useDecryptValues(salaryHandle&&PAYROLL_ADDRESS?[{encryptedValue:salaryHandle,contractAddress:PAYROLL_ADDRESS}]:[],{enabled:!!salaryHandle&&!!hasPayrollPermit});
-  const totalDecrypt=useDecryptValues(totalHandle&&PAYROLL_ADDRESS?[{encryptedValue:totalHandle,contractAddress:PAYROLL_ADDRESS}]:[],{enabled:!!totalHandle&&!!hasPayrollPermit});
+  const salaryDecrypt=useDecryptValues(salaryHandle&&activePayrollAddress?[{encryptedValue:salaryHandle,contractAddress:activePayrollAddress}]:[],{enabled:!!salaryHandle&&!!hasPayrollPermit});
+  const totalDecrypt=useDecryptValues(totalHandle&&activePayrollAddress?[{encryptedValue:totalHandle,contractAddress:activePayrollAddress}]:[],{enabled:!!totalHandle&&!!hasPayrollPermit});
 
   useEffect(()=>{
     const eth=getEthereumProvider();
@@ -128,6 +145,33 @@ export default function Home() {
     eth.on?.("accountsChanged",onAccounts);eth.on?.("chainChanged",onChain);
     return()=>{eth.removeListener?.("accountsChanged",onAccounts);eth.removeListener?.("chainChanged",onChain);};
   },[]);
+
+  async function createCompanyPayroll(){
+    if(!FACTORY_ADDRESS||!sdk.signer||!address||!companyName.trim())return;
+    setBusy(true);
+    try{
+      const name=companyName.trim();
+      if(name.length>64)throw new Error("Company or payroll name must be 64 characters or fewer.");
+      const tx=await sdk.signer.writeContract({address:FACTORY_ADDRESS,abi:factoryAbi,functionName:"createPayroll",args:[name]});
+      setStatus("Creating your company payroll contract…");
+      await sdk.provider.waitForTransactionReceipt(tx);
+      await queryClient.invalidateQueries({queryKey:["factory-payrolls"]});
+      const list=await publicClient.readContract({address:FACTORY_ADDRESS,abi:factoryAbi,functionName:"getPayrollsByOwner",args:[address]});
+      const latest=(list as Address[]).at(-1);
+      if(latest){setSelectedPayroll(latest);setManualPayroll("");setBatchNumber("1");setTotalAccessBatch("");}
+      setCompanyName("");
+      setStatus("Company payroll created. Its independent contract is ready to configure.");
+      await queryClient.invalidateQueries();
+    }catch(e){setStatus(e instanceof Error?e.message:"Could not create company payroll.");}
+    finally{setBusy(false);}
+  }
+
+  function openExistingPayroll(){
+    if(!isAddress(manualPayroll)){setStatus("Enter a valid payroll contract address.");return;}
+    setSelectedPayroll(getAddress(manualPayroll));
+    setBatchNumber("1");setTotalAccessBatch("");
+    setStatus("Payroll workspace selected. Checking ownership and employee access…");
+  }
 
   async function connectWallet(){
     setConnecting(true);setStatus("");
@@ -189,15 +233,15 @@ export default function Home() {
   }
 
   async function openBatch(){
-    if(!PAYROLL_ADDRESS||!sdk.signer) return;
+    if(!activePayrollAddress||!sdk.signer) return;
     setBusy(true);
-    try{const id=keccak256(stringToHex(batchName.trim()));const tx=await sdk.signer.writeContract({address:PAYROLL_ADDRESS,abi:payrollAbi,functionName:"openBatch",args:[id]});await sdk.provider.waitForTransactionReceipt(tx);const count=await publicClient.readContract({address:PAYROLL_ADDRESS,abi:payrollAbi,functionName:"batchCount"});setBatchNumber(String(count));setStatus("Payroll batch opened: "+id);await queryClient.invalidateQueries();}
+    try{const id=keccak256(stringToHex(batchName.trim()));const tx=await sdk.signer.writeContract({address:activePayrollAddress,abi:payrollAbi,functionName:"openBatch",args:[id]});await sdk.provider.waitForTransactionReceipt(tx);const count=await publicClient.readContract({address:activePayrollAddress,abi:payrollAbi,functionName:"batchCount"});setBatchNumber(String(count));setStatus("Payroll batch opened: "+id);await queryClient.invalidateQueries();}
     catch(e){setStatus(e instanceof Error?e.message:"Could not open payroll batch.");}
     finally{setBusy(false);}
   }
 
   async function recordSalaries(){
-    if(!PAYROLL_ADDRESS||!sdk.signer||!address||!token)return;
+    if(!activePayrollAddress||!sdk.signer||!address||!token)return;
     setBusy(true);
     try{
       if(!/^\d+$/.test(batchNumber)||BigInt(batchNumber)<=0n)throw new Error("Enter a valid payroll batch number.");
@@ -217,11 +261,11 @@ export default function Home() {
       if(unique.size!==rows.length)throw new Error("Each employee must appear only once in a batch submission.");
       const encrypted=await encrypt.mutateAsync({
         values:rows.map(row=>({value:row.amount,type:"euint64" as const})),
-        contractAddress:PAYROLL_ADDRESS,
+        contractAddress:activePayrollAddress,
         userAddress:address
       });
       const tx=await sdk.signer.writeContract({
-        address:PAYROLL_ADDRESS,
+        address:activePayrollAddress,
         abi:payrollAbi,
         functionName:"setEncryptedSalaries",
         args:[BigInt(batchNumber),activeBatchId,rows.map(row=>row.employee),encrypted.encryptedValues as Hex[],encrypted.inputProof as Hex]
@@ -236,9 +280,9 @@ export default function Home() {
   }
 
   async function grantTotalAccess(){
-    if(!PAYROLL_ADDRESS||!sdk.signer)return;
+    if(!activePayrollAddress||!sdk.signer)return;
     setBusy(true);
-    try{if(!/^\d+$/.test(batchNumber)||BigInt(batchNumber)<=0n)throw new Error("Enter a valid payroll batch number.");const tx=await sdk.signer.writeContract({address:PAYROLL_ADDRESS,abi:payrollAbi,functionName:"grantOwnerPayrollTotalAccess",args:[BigInt(batchNumber)]});await sdk.provider.waitForTransactionReceipt(tx);setTotalAccessBatch(batchNumber);setStatus("Owner ACL access granted for the encrypted aggregate. Decrypting requires a separate user permit.");await queryClient.invalidateQueries();}
+    try{if(!/^\d+$/.test(batchNumber)||BigInt(batchNumber)<=0n)throw new Error("Enter a valid payroll batch number.");const tx=await sdk.signer.writeContract({address:activePayrollAddress,abi:payrollAbi,functionName:"grantOwnerPayrollTotalAccess",args:[BigInt(batchNumber)]});await sdk.provider.waitForTransactionReceipt(tx);setTotalAccessBatch(batchNumber);setStatus("Owner ACL access granted for the encrypted aggregate. Decrypting requires a separate user permit.");await queryClient.invalidateQueries();}
     catch(e){setStatus(e instanceof Error?e.message:"Could not grant payroll total access.");}
     finally{setBusy(false);}
   }
@@ -294,10 +338,17 @@ export default function Home() {
     </section>
 
     <section className="panel" id="payroll">
-      <div className="section-head"><div><div className="eyebrow">03 / ENCRYPTED PAYROLL LEDGER</div><h2>Record salary</h2></div><span className="tag">Custom FHE contract</span></div>
-      {!PAYROLL_ADDRESS?<div className="notice"><strong>Payroll contract not deployed yet.</strong><p>Deploy QuietPayroll to BNB testnet, then set NEXT_PUBLIC_PAYROLL_ADDRESS in web/.env.local. Confidential token payouts above are already wired to Zama's deployed cUSDCMock wrapper.</p></div>:<>
+      <div className="section-head"><div><div className="eyebrow">03 / COMPANY WORKSPACE</div><h2>Payroll management</h2></div><span className="tag">Factory deployed instances</span></div>
+      <p>Each company or subsidiary gets its own independent payroll contract. Create a workspace, select one you own, or open an existing payroll address if you are an employee.</p>
+      <div className="company-workspace">
+        <div className="subpanel"><h3>Create a company payroll</h3><p>Deploy a separate payroll contract for a company, subsidiary or business unit. Your connected wallet becomes its administrator.</p><label>Company or payroll name</label><input value={companyName} onChange={e=>setCompanyName(e.target.value)} maxLength={64} placeholder="e.g. Acme Nigeria Ltd"/><button onClick={createCompanyPayroll} disabled={busy||!address||!onCorrectChain||!FACTORY_ADDRESS||!companyName.trim()}>Create payroll workspace</button>{!FACTORY_ADDRESS&&<p className="meta">Factory address is not configured yet. Set NEXT_PUBLIC_FACTORY_ADDRESS after deploying the factory.</p>}</div>
+        <div className="subpanel"><h3>Your company workspaces</h3>{!address?<p>Connect your wallet to view payrolls you own.</p>:ownedPayrollsQuery.isPending?<p>Loading your company workspaces…</p>:ownedPayrolls.length? <><label>Select payroll</label><select value={selectedPayroll??ownedPayrolls[0]} onChange={e=>{setSelectedPayroll(e.target.value as Address);setManualPayroll("");setBatchNumber("1");setTotalAccessBatch("");}}>{ownedPayrolls.map((item,i)=><option key={item} value={item}>Payroll {i+1} · {item.slice(0,8)}…{item.slice(-6)}</option>)}</select><p className="meta">{ownedPayrolls.length} payroll workspace{ownedPayrolls.length===1?"":"s"} registered to this wallet.</p></>:<p>No payroll workspaces found for this wallet yet.</p>}
+          <label>Open a payroll by contract address</label><input value={manualPayroll} onChange={e=>setManualPayroll(e.target.value)} placeholder="0x…"/><button className="secondary" onClick={openExistingPayroll} disabled={!manualPayroll.trim()}>Open payroll workspace</button>
+        </div>
+      </div>
+      {!activePayrollAddress?<div className="notice"><strong>Payroll contract not deployed yet.</strong><p>Deploy QuietPayroll to BNB testnet, then set NEXT_PUBLIC_activePayrollAddress in web/.env.local. Confidential token payouts above are already wired to Zama's deployed cUSDCMock wrapper.</p></div>:<>
         <p>Only the payroll owner can open batches and write encrypted salary records. Employees can decrypt their own salary. The owner can separately authorize access to the encrypted aggregate.</p>
-        <p className="meta">Contract: <a href={BSC_TESTNET_EXPLORER+"/address/"+PAYROLL_ADDRESS} target="_blank" rel="noreferrer">{PAYROLL_ADDRESS}</a></p>
+        <p className="meta">Contract: <a href={BSC_TESTNET_EXPLORER+"/address/"+activePayrollAddress} target="_blank" rel="noreferrer">{activePayrollAddress}</a></p>
         <p className="meta">Owner: {ownerQuery.data??"Loading…"} · Batch count: {countQuery.data?.toString()??"—"}</p>
         {isOwner?<div className="two-col">
           <div className="subpanel"><h3>Open payroll batch</h3><label>Batch label</label><input value={batchName} onChange={e=>setBatchName(e.target.value)}/><button onClick={openBatch} disabled={busy||!onCorrectChain}>Open batch</button>{batchIdQuery.data&&<p className="meta">Batch #{batchNumber} opened · {String(batchIdQuery.data)}</p>}</div>
