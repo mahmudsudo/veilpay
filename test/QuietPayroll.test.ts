@@ -4,7 +4,7 @@ import { ethers } from "hardhat";
 describe("QuietPayroll", function () {
   async function deploy() {
     const [owner, employee, secondEmployee, outsider] = await ethers.getSigners();
-    const payroll = await ethers.deployContract("QuietPayroll");
+    const payroll = await ethers.deployContract("QuietPayroll", [owner.address, "Test Company"]);
     await payroll.waitForDeployment();
     return { payroll, owner, employee, secondEmployee, outsider };
   }
