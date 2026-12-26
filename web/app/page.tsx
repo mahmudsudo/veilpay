@@ -34,6 +34,7 @@ const factoryAbi = [
 
 const payrollAbi = [
   { type:"function", name:"owner", stateMutability:"view", inputs:[], outputs:[{type:"address"}] },
+  { type:"function", name:"companyName", stateMutability:"view", inputs:[], outputs:[{type:"string"}] },
   { type:"function", name:"batchCount", stateMutability:"view", inputs:[], outputs:[{type:"uint256"}] },
   { type:"function", name:"batchIds", stateMutability:"view", inputs:[{name:"batchNumber",type:"uint256"}], outputs:[{type:"bytes32"}] },
   { type:"function", name:"openBatch", stateMutability:"nonpayable", inputs:[{name:"batchId",type:"bytes32"}], outputs:[{type:"uint256"}] },
@@ -101,6 +102,11 @@ export default function Home() {
   const ownerQuery=useQuery({
     queryKey:["payroll-owner",activePayrollAddress],
     queryFn:()=>publicClient.readContract({address:activePayrollAddress!,abi:payrollAbi,functionName:"owner"}),
+    enabled:!!activePayrollAddress,
+  });
+  const companyNameQuery=useQuery({
+    queryKey:["payroll-company-name",activePayrollAddress],
+    queryFn:()=>publicClient.readContract({address:activePayrollAddress!,abi:payrollAbi,functionName:"companyName"}),
     enabled:!!activePayrollAddress,
   });
   const countQuery=useQuery({
@@ -346,10 +352,10 @@ export default function Home() {
           <label>Open a payroll by contract address</label><input value={manualPayroll} onChange={e=>setManualPayroll(e.target.value)} placeholder="0x…"/><button className="secondary" onClick={openExistingPayroll} disabled={!manualPayroll.trim()}>Open payroll workspace</button>
         </div>
       </div>
-      {!activePayrollAddress?<div className="notice"><strong>Payroll contract not deployed yet.</strong><p>Deploy QuietPayroll to BNB testnet, then set NEXT_PUBLIC_activePayrollAddress in web/.env.local. Confidential token payouts above are already wired to Zama's deployed cUSDCMock wrapper.</p></div>:<>
+      {!activePayrollAddress?<div className="notice"><strong>Payroll contract not deployed yet.</strong><p>Deploy QuietPayroll to BNB testnet, then set NEXT_PUBLIC_FACTORY_ADDRESS in the Render environment (after factory deployment).. Confidential token payouts above are already wired to Zama's deployed cUSDCMock wrapper.</p></div>:<>
         <p>Only the payroll owner can open batches and write encrypted salary records. Employees can decrypt their own salary. The owner can separately authorize access to the encrypted aggregate.</p>
         <p className="meta">Contract: <a href={BSC_TESTNET_EXPLORER+"/address/"+activePayrollAddress} target="_blank" rel="noreferrer">{activePayrollAddress}</a></p>
-        <p className="meta">Owner: {ownerQuery.data??"Loading…"} · Batch count: {countQuery.data?.toString()??"—"}</p>
+        <p className="meta">Workspace: {companyNameQuery.data??"Loading company…"} · Owner: {ownerQuery.data??"Loading…"} · Batch count: {countQuery.data?.toString()??"—"}</p>
         {isOwner?<div className="two-col">
           <div className="subpanel"><h3>Open payroll batch</h3><label>Batch label</label><input value={batchName} onChange={e=>setBatchName(e.target.value)}/><button onClick={openBatch} disabled={busy||!onCorrectChain}>Open batch</button>{batchIdQuery.data&&<p className="meta">Batch #{batchNumber} opened · {String(batchIdQuery.data)}</p>}</div>
           <div className="subpanel"><h3>Encrypt payroll batch</h3><label>Batch number</label><input value={batchNumber} onChange={e=>setBatchNumber(e.target.value)} inputMode="numeric"/><p className="meta">Batch ID: {batchIdQuery.data?String(batchIdQuery.data):"Select an opened batch"}</p><label>Employees and salaries ({token?.underlying.symbol??"USDC"})</label><textarea value={batchEntries} onChange={e=>setBatchEntries(e.target.value)} rows={7} placeholder={"0xEmployeeAddress1,1000\n0xEmployeeAddress2,1250\n0xEmployeeAddress3,900"}/><p className="meta">One employee per line, wallet address then amount, separated by a comma. Up to 25 employees per transaction. Amounts are encrypted before submission.</p><button onClick={recordSalaries} disabled={busy||!onCorrectChain||!token||!batchIdQuery.data||!batchEntries.trim()}>Encrypt and submit batch</button></div>
