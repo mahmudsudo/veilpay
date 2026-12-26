@@ -15,7 +15,7 @@ import { bscTestnet, BSC_TESTNET_RPC_URL, BSC_TESTNET_CHAIN_ID_HEX, BSC_TESTNET_
 import { getEthereumProvider } from "@/lib/ethereum";
 
 const FACTORY_ADDRESS = process.env.NEXT_PUBLIC_FACTORY_ADDRESS as Address | undefined;
-const LEGACY_PAYROLL_ADDRESS = process.env.NEXT_PUBLIC_activePayrollAddress as Address | undefined;
+const LEGACY_PAYROLL_ADDRESS = process.env.NEXT_PUBLIC_PAYROLL_ADDRESS as Address | undefined;
 const MAX_U64 = (1n << 64n) - 1n;
 const publicClient = createPublicClient({ chain: bscTestnet, transport: http(BSC_TESTNET_RPC_URL) });
 
@@ -168,7 +168,7 @@ export default function Home() {
 
   function openExistingPayroll(){
     if(!isAddress(manualPayroll)){setStatus("Enter a valid payroll contract address.");return;}
-    setSelectedPayroll(getAddress(manualPayroll));
+    setSelectedPayroll(undefined);
     setBatchNumber("1");setTotalAccessBatch("");
     setStatus("Payroll workspace selected. Checking ownership and employee access…");
   }
