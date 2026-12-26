@@ -4,6 +4,24 @@
 
 QuietPayroll combines an encrypted salary ledger with Zama's confidential-token primitives. The ledger keeps salary values encrypted on-chain. Employees can decrypt only their own salary record, and the owner must explicitly grant ACL access before reading the encrypted payroll aggregate. Private payouts use the confidential USDC wrapper discovered from Zama's on-chain wrapper registry.
 
+## Multi-company architecture
+
+QuietPayroll now uses a factory-and-instance model:
+
+- `QuietPayrollFactory` is the shared entry point for creating payroll contracts.
+- Any wallet can call `createPayroll(companyName)`; the caller becomes the owner of the new instance.
+- One wallet can create multiple instances for subsidiaries, business units, or separate legal entities.
+- The factory indexes all instances and exposes per-owner and global registries.
+- Each payroll instance has independent ownership, batches, employee records, and encrypted aggregate state. The factory has no administrative access to instance payroll data.
+
+Deploy the factory to BNB testnet with:
+
+```bash
+BSC_TESTNET_RPC_URL=https://bsc-testnet.publicnode.com PRIVATE_KEY=0x... npm run deploy:factory:bsc-testnet
+```
+
+The older standalone deployment command remains available for direct single-instance deployments.
+
 ## Components
 
 ### 1. Encrypted payroll ledger
@@ -49,7 +67,7 @@ npm run compile
 npm test
 ```
 
-Deploy the ledger:
+Deploy a standalone ledger:
 
 ```bash
 BSC_TESTNET_RPC_URL=https://bsc-testnet.publicnode.com PRIVATE_KEY=0x... npm run deploy:bsc-testnet
