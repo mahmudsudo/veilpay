@@ -13,6 +13,8 @@ import {ZamaBscConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
  */
 contract QuietPayroll is ZamaBscConfig {
     address public immutable owner;
+    address public immutable factory;
+    string public companyName;
     uint256 public batchCount;
 
     mapping(uint256 batchNumber => bytes32 batchId) public batchIds;
@@ -42,8 +44,13 @@ contract QuietPayroll is ZamaBscConfig {
         _;
     }
 
-    constructor() {
-        owner = msg.sender;
+    constructor(address initialOwner, string memory initialCompanyName) {
+        if (initialOwner == address(0)) revert ZeroEmployee();
+        require(bytes(initialCompanyName).length > 0, "Company name required");
+        require(bytes(initialCompanyName).length <= 64, "Company name too long");
+        owner = initialOwner;
+        factory = msg.sender;
+        companyName = initialCompanyName;
     }
 
     function openBatch(bytes32 batchId) external onlyOwner returns (uint256 number) {
